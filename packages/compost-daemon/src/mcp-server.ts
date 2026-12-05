@@ -2,7 +2,7 @@ import type { VectorStore } from "../../compost-core/src/storage/lancedb";
 import type { Database } from "bun:sqlite";
 import { appendToOutbox } from "../../compost-core/src/ledger/outbox";
 import type { OutboxEvent } from "../../compost-core/src/ledger/outbox";
-import { query } from "../../compost-core/src/query/search";
+import { compactQueryResult, query } from "../../compost-core/src/query/search";
 import type { QueryOptions } from "../../compost-core/src/query/search";
 import { ask } from "../../compost-core/src/query/ask";
 import {
@@ -164,19 +164,34 @@ export async function startMcpServer(
   );
 
   // -----------------------------------------------------------------------
-  // compost.query — semantic search (Phase 0 returns empty hits)
+  // compost.query — hybrid BM25 + vector search over the ledger
   // -----------------------------------------------------------------------
   server.registerTool(
     "compost.query",
     {
-      description: "Query the Compost knowledge base",
+      description:
+        "Search the Compost ledger: facts derived from captured observations (Claude Code, Codex, zsh, git, Obsidian, Engram stream). Hits are pointers with provenance, not authoritative knowledge; follow source_uri for the canonical record.",
       inputSchema: z.object({
         q: z.string(),
-        budget: z.number().optional(),
+        budget: z
+          .number()
+          .optional()
+          .describe(
+            "Maximum number of hits to return (default 20). Counts hits, not tokens; a full hit is about 1KB of JSON."
+          ),
         ranking_profile_id: z.string().optional(),
         contexts: z.array(z.string()).optional(),
         as_of_unix_sec: z.number().optional(),
-        debug_ranking: z.boolean().optional(),
+        debug_ranking: z
+          .boolean()
+          .optional()
+          .describe("Write this query's ranking to ranking_audit_log. Does not change the response."),
+        format: z
+          .enum(["full", "compact"])
+          .optional()
+          .describe(
+            "full (default): hits with ranking components and transform policy. compact: flat hits with the fact, confidence, score and provenance pointer only; use full to see ranking components."
+          ),
       }),
     },
     async (input) => {
@@ -189,8 +204,10 @@ export async function startMcpServer(
           debug_ranking: input.debug_ranking,
         };
         const result = await query(db, input.q, opts, vectorStore);
+        const body =
+          input.format === "compact" ? compactQueryResult(result) : result;
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(result) }],
+          content: [{ type: "text" as const, text: JSON.stringify(body) }],
         };
       } catch (err) {
         log.error({ err }, "compost.query error");

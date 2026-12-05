@@ -42,6 +42,47 @@ export interface QueryResult {
   budget: number;
 }
 
+/** A hit reduced to the fact and its provenance pointer, for context-limited callers. */
+export interface CompactQueryHit {
+  fact_id: string;
+  subject: string;
+  predicate: string;
+  object: string;
+  confidence: number;
+  score: number;
+  source_uri: string;
+  captured_at: string;
+  adapter: string;
+  contexts?: string[];
+}
+
+export interface CompactQueryResult {
+  query_id: string;
+  hits: CompactQueryHit[];
+  ranking_profile_id: string;
+  budget: number;
+}
+
+export function compactQueryResult(result: QueryResult): CompactQueryResult {
+  return {
+    query_id: result.query_id,
+    ranking_profile_id: result.ranking_profile_id,
+    budget: result.budget,
+    hits: result.hits.map((hit) => ({
+      fact_id: hit.fact_id,
+      subject: hit.fact.subject,
+      predicate: hit.fact.predicate,
+      object: hit.fact.object,
+      confidence: hit.confidence,
+      score: hit.final_score,
+      source_uri: hit.provenance.source_uri,
+      captured_at: hit.provenance.captured_at,
+      adapter: hit.provenance.adapter,
+      ...(hit.contexts.length > 0 ? { contexts: hit.contexts } : {}),
+    })),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // RRF (Reciprocal Rank Fusion) — Debate 8 consensus
 // Extracted as reusable helper in `./rrf.ts` (debate 025) so Phase 7 L5

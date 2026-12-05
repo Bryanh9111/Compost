@@ -102,3 +102,58 @@ test('MCP queries use injected vectors and retain BM25 on embedding outage', asy
     expect(JSON.parse(fallback.content[0].text).hits).toHaveLength(1);expect(searches).toBe(2);
   }finally{await handle.stop();db.close();}
 });
+
+describe("compost.query response format", () => {
+  type QueryTool = {
+    description: string;
+    inputSchema: { shape: Record<string, { description?: string }> };
+    handler: (input: Record<string, unknown>, extra: Record<string, unknown>) => Promise<{ content: { text: string }[] }>;
+  };
+
+  async function withQueryTool(run: (tool: QueryTool) => Promise<void>): Promise<void> {
+    const { ingestEngramEntry, ensureEngramSource } = await import("../../compost-engram-adapter/src/ingest-adapter");
+    const db = new Database(":memory:");
+    applyMigrations(db);
+    upsertPolicies(db);
+    ensureEngramSource(db);
+    await ingestEngramEntry(db, { memory_id: "mcp-format", kind: "fact", content: "formatkey ledger fixture", project: "audit", scope: "project", created_at: "2026-09-01T00:00:00Z", updated_at: "2026-09-01T00:00:00Z", tags: [], origin: "human" });
+    const handle = await startMcpServer(db, new BreakerRegistry(new OllamaLLMService()));
+    try {
+      const registered = (handle.server as unknown as { _registeredTools: Record<string, QueryTool> })._registeredTools;
+      await run(registered["compost.query"]!);
+    } finally {
+      await handle.stop();
+      db.close();
+    }
+  }
+
+  test("default response keeps the full hit shape", async () => {
+    await withQueryTool(async (tool) => {
+      const reply = await tool.handler({ q: "formatkey" }, {});
+      const [hit] = JSON.parse(reply.content[0]!.text).hits;
+      expect(hit.ranking_components).toBeDefined();
+      expect(hit.fact.object).toContain("formatkey");
+    });
+  });
+
+  test("format=compact drops ranking internals and flattens the fact", async () => {
+    await withQueryTool(async (tool) => {
+      const reply = await tool.handler({ q: "formatkey", format: "compact" }, {});
+      const [hit] = JSON.parse(reply.content[0]!.text).hits;
+      expect(hit.ranking_components).toBeUndefined();
+      expect(hit.object).toContain("formatkey");
+      expect(typeof hit.fact_id).toBe("string");
+      expect(typeof hit.source_uri).toBe("string");
+    });
+  });
+
+  test("schema says budget counts hits, not tokens", async () => {
+    await withQueryTool(async (tool) => {
+      expect(tool.inputSchema.shape.budget?.description).toMatch(/number of hits/i);
+      expect(tool.inputSchema.shape.budget?.description).toMatch(/not tokens/i);
+      expect(tool.inputSchema.shape.format?.description).toBeDefined();
+      expect(tool.inputSchema.shape.debug_ranking?.description).toMatch(/ranking_audit_log/);
+      expect(tool.description).not.toBe("Query the Compost knowledge base");
+    });
+  });
+});
