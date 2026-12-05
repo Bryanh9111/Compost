@@ -21,6 +21,7 @@ import { registerRoute } from "../src/commands/route";
 import { registerDid } from "../src/commands/did";
 import { registerReconcile } from "../src/commands/reconcile";
 import { registerPatterns } from "../src/commands/patterns";
+import { registerFailures } from "../src/commands/failures";
 import type { ReflectionReport } from "../../compost-core/src/cognitive/reflect";
 
 // ---------------------------------------------------------------------------
@@ -60,6 +61,7 @@ function buildProgram(): Command {
   registerDid(program);
   registerReconcile(program);
   registerPatterns(program);
+  registerFailures(program);
   return program;
 }
 
@@ -84,6 +86,18 @@ describe("CLI program structure", () => {
     expect(names).toContain("did");
     expect(names).toContain("reconcile");
     expect(names).toContain("patterns");
+    expect(names).toContain("failures");
+  });
+
+  it("failures has window, project and output options", () => {
+    const program = buildProgram();
+    const failures = program.commands.find((c) => c.name() === "failures");
+    expect(failures).toBeDefined();
+    const optionNames = failures!.options.map((o) => o.long);
+    expect(optionNames).toContain("--project");
+    expect(optionNames).toContain("--cluster-limit");
+    expect(optionNames).toContain("--now");
+    expect(optionNames).toContain("--json");
   });
 
   it("cover has metacognitive audit options", () => {

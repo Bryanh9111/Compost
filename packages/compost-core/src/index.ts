@@ -82,3 +82,14 @@ export type {
   ActionPatternOptions,
   ActionPatternReport,
 } from "./metacognitive/action-patterns";
+export {
+  clusterToolFailures,
+  errorSignature,
+  formatToolFailures,
+} from "./metacognitive/tool-failures";
+export type {
+  ToolFailureCluster,
+  ToolFailureExample,
+  ToolFailureOptions,
+  ToolFailureReport,
+} from "./metacognitive/tool-failures";

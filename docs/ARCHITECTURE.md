@@ -43,7 +43,9 @@ extract -> store`), while action-shaped events are also lifted into
    b. Auto-register source (INSERT OR IGNORE INTO source)
    c. Link source_context
    d. INSERT OR IGNORE INTO observations (L0 ledger)
-   e. Enqueue into ingest_queue
+   e. Enqueue into ingest_queue, except Claude Code hook events (adapter
+      compost-adapter-claude-code or claude-code with metadata.hook_event),
+      which feed action_log only
    f. Ack outbox row
    g. Best-effort metacognitive lift into action_log
 4. Worker claims from ingest_queue (lease 60s, heartbeat every 20s; a running

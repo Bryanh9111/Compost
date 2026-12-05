@@ -34,6 +34,9 @@ compost ask "what is the observe outbox pattern"
 # Manual read-only metacognitive pattern report over action_log
 compost patterns "this week"
 
+# Read-only clusters of Claude Code tool failures by tool and error signature
+compost failures "last 7 days"
+
 # Start the daemon (drain loop + reflect + freshness loop).
 # MCP clients should use `compost mcp`; `daemon start --with-mcp` is foreground-only.
 compost daemon start
@@ -126,10 +129,22 @@ Compost hooks into Claude Code's event system to passively capture tool usage, s
   "hooks": {
     "SessionStart": [{ "command": "compost hook session-start" }],
     "PreToolUse": [{ "command": "compost hook pre-tool-use" }],
-    "PostToolUse": [{ "command": "compost hook post-tool-use" }]
+    "PostToolUse": [{ "command": "compost hook post-tool-use" }],
+    "PostToolUseFailure": [{ "command": "compost hook post-tool-use-failure" }]
   }
 }
 ```
+
+Hook events go to `action_log` only. They are not extracted into facts or
+embedded, so `compost query` never returns tool output. Before anything is
+stored, every long string in the event (tool input, output, error, prompt)
+keeps only its head and tail, a very large tool input keeps only its top-level
+scalar fields, and the output of Compost's own MCP tools is dropped. To drop another
+memory server's output too, set `COMPOST_HOOK_DROP_OUTPUT_PREFIXES` in the
+hook environment to comma-separated tool name prefixes (for example
+`mcp__engram__`). A busy ledger loses the event instead of failing the hook.
+`compost failures <when>` groups the captured failures by tool and error
+signature.
 
 Hook cold-start: p95 < 30ms on Apple Silicon (measured, not guessed).
 

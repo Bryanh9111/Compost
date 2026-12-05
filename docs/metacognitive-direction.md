@@ -252,6 +252,7 @@ Review gate: capture coverage > 80% of user's creation-type actions (estimated, 
 
 ### Phase 4 (Month 3-6) — pattern detection + (b) scheduled batch wisdom
 - `compost patterns <date|window>` — manual read-only deterministic action_log pattern MVP — landed after D2-7. It reports capture spread, work-rhythm hours, dominant projects, project switching, and adjacent source transitions with provisional/medium/strong confidence labels. It does not write `user_patterns`, reasoning chains, wiki pages, or Engram memories, and it is not a daemon scheduler.
+- `compost failures <date|window>` - manual read-only clusters of Claude Code tool failures (PostToolUseFailure hook events in action_log), grouped by tool and a normalized error line. Deterministic, no LLM, no writes.
 - `compost triage` under v4 — default scans/views suppress `stale_wiki`
   noise from the frozen background-wiki path. Historical wiki signals remain
   queryable with `triage list --kind stale_wiki`; future wiki revival can opt

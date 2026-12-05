@@ -13,15 +13,18 @@ import { join } from "path";
 import { homedir } from "os";
 import { createHash } from "crypto";
 import { scrubEnvelope, type Envelope } from "./pii";
+import { dropOutputPrefixesFromEnv, trimHookEnvelope } from "./trim";
+import { stampUnkeyedEvent } from "./receipt";
 
 const ADAPTER_NAME = "compost-adapter-claude-code";
 
+// Claude Code sends a flat object (session_id, cwd, hook_event_name, plus
+// event fields such as tool_name, tool_input, tool_response, error). Older
+// fixtures nest event data under `payload`; both shapes are stored as-is.
 interface HookEnvelope extends Envelope {
   hook_event_name: string;
   session_id: string;
   cwd: string;
-  timestamp: string;
-  payload: Record<string, unknown>;
   metadata?: Record<string, unknown>;
 }
 
@@ -41,11 +44,9 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  // Read stdin
-  let input = "";
-  for await (const chunk of Bun.stdin.stream()) {
-    input += new TextDecoder().decode(chunk);
-  }
+  // Decode stdin as a whole: decoding chunk by chunk splits multibyte
+  // characters that straddle a chunk boundary.
+  const input = await Bun.stdin.text();
 
   if (!input.trim()) {
     // Empty stdin is valid for measurement-warmup events
@@ -68,12 +69,15 @@ async function main(): Promise<void> {
   envelope.metadata = { ...envelope.metadata, hook_event: eventName };
 
   // PII scrub: regex blocklist redacts CC/SSH keys/API tokens/env secrets
-  // from envelope.payload before it touches disk. Strict mode (opt-in via
+  // anywhere in the envelope before it touches disk. Strict mode (opt-in via
   // COMPOST_PII_STRICT=true env) additionally redacts raw 13-19 digit
   // sequences that fail Luhn — catches non-CC numeric leaks at higher FP rate.
+  // Scrub before trimming so a secret is never cut in half and missed.
   const strictMode = process.env.COMPOST_PII_STRICT === "true";
   const scrubResult = scrubEnvelope(envelope, { strict: strictMode });
-  envelope = scrubResult.envelope;
+  envelope = stampUnkeyedEvent(
+    trimHookEnvelope(scrubResult.envelope, dropOutputPrefixesFromEnv())
+  );
   // Optional: telemetry hook could log scrubResult.redactions here.
 
   const dataDir = process.env.COMPOST_DATA_DIR || join(homedir(), ".compost");
@@ -96,8 +100,8 @@ async function main(): Promise<void> {
 
   const db = new Database(dbPath);
   try {
-    db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA busy_timeout = 500");
+    db.exec("PRAGMA journal_mode = WAL");
 
     // Try to read active policy
     const policyRow = db
@@ -134,7 +138,9 @@ async function main(): Promise<void> {
   process.exit(0);
 }
 
+// Capture is best effort: a busy or broken ledger loses this event, but
+// exit 2 would make Claude Code report a hook error on the user's tool call.
 main().catch((err) => {
-  process.stderr.write(`compost hook: ${err}\n`);
-  process.exit(2);
+  process.stderr.write(`compost hook: event not recorded: ${err}\n`);
+  process.exit(0);
 });

@@ -130,6 +130,85 @@ describe("compost-hook-shim", () => {
     expect(outboxCount()).toBe(1);
   });
 
+  function storedPayload(): string {
+    const db = new Database(join(dataDir, "ledger.db"));
+    const row = db.query("SELECT payload FROM observe_outbox").get() as { payload: string };
+    db.close();
+    return row.payload;
+  }
+
+  test("a large tool output is stored trimmed", async () => {
+    const event = JSON.parse(claudeCodeToolEvent("toolu_big")) as Record<string, unknown>;
+    event["tool_response"] = { stdout: "line\n".repeat(200_000), stderr: "" };
+
+    await runShim("post-tool-use", JSON.stringify(event));
+
+    expect(storedPayload().length).toBeLessThan(10_000);
+  });
+
+  test("drops output for tool prefixes named in COMPOST_HOOK_DROP_OUTPUT_PREFIXES", async () => {
+    const event = JSON.parse(claudeCodeToolEvent("toolu_mem")) as Record<string, unknown>;
+    event["tool_name"] = "mcp__engram__recall";
+
+    const proc = Bun.spawn(["bun", SHIM_PATH, "post-tool-use"], {
+      stdin: new Blob([JSON.stringify(event)]),
+      env: { ...process.env, COMPOST_DATA_DIR: dataDir, COMPOST_HOOK_DROP_OUTPUT_PREFIXES: "mcp__engram__" },
+    });
+    expect(await proc.exited).toBe(0);
+
+    expect(JSON.parse(storedPayload())["tool_response"]).toBe("[omitted: memory tool output]");
+  });
+
+  test("multibyte text survives stdin arriving in several chunks", async () => {
+    // Many fields under the trim limit add up to several stdin chunks, so
+    // chunk boundaries fall inside text that is stored in full.
+    const fields = Object.fromEntries(
+      Array.from({ length: 60 }, (_, i) => [`note_${i}`, `中文提示${i}`.repeat(250)])
+    );
+    const event = { session_id: "cjk", cwd: "/tmp/p", hook_event_name: "Notification", ...fields };
+
+    await runShim("notification", JSON.stringify(event));
+
+    const stored = JSON.parse(storedPayload()) as Record<string, string>;
+    for (const [key, value] of Object.entries(fields)) expect(stored[key]).toBe(value);
+  });
+
+  test("an event without a tool_use_id is stored each time it fires", async () => {
+    // A second compaction in one session sends the same SessionStart bytes.
+    const start = JSON.stringify({
+      session_id: "compacting",
+      transcript_path: "/tmp/t.jsonl",
+      cwd: "/tmp/p",
+      hook_event_name: "SessionStart",
+      source: "compact",
+    });
+
+    await runShim("session-start", start);
+    await Bun.sleep(5);
+    await runShim("session-start", start);
+
+    expect(outboxCount()).toBe(2);
+  });
+
+  test("a locked ledger drops the event without failing the hook", async () => {
+    const holder = new Database(join(dataDir, "ledger.db"));
+    holder.exec("PRAGMA journal_mode = WAL");
+    holder.exec("BEGIN IMMEDIATE");
+    try {
+      const proc = Bun.spawn(["bun", SHIM_PATH, "post-tool-use"], {
+        stdin: new Blob([claudeCodeToolEvent("toolu_locked")]),
+        env: { ...process.env, COMPOST_DATA_DIR: dataDir },
+        stderr: "pipe",
+      });
+      expect(await proc.exited).toBe(0);
+      expect(await new Response(proc.stderr).text()).toContain("event not recorded");
+    } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
+    expect(outboxCount()).toBe(0);
+  });
+
   test("shim exits 2 on missing event name", async () => {
     const proc = Bun.spawn(["bun", SHIM_PATH], {
       stdin: new Blob([makeEnvelope()]),

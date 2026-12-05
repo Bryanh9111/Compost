@@ -291,16 +291,19 @@ export function drainOne(db: Database, adapter?: string): DrainResult | null {
 
       const canonicalId = resolved.observe_id;
 
-      // STEP 6: Enqueue for derivation pipeline
-      db.run(
-        `INSERT INTO ingest_queue (observe_id, source_kind, priority)
-         SELECT ?, ?, ?
-         WHERE NOT EXISTS (
-           SELECT 1 FROM ingest_queue
-           WHERE observe_id = ? AND completed_at IS NULL
-         )`,
-        [canonicalId, pending.source_kind, 1, canonicalId]
-      );
+      // STEP 6: Enqueue for derivation pipeline. Claude Code hook events
+      // skip it and feed action_log only (STEP 8).
+      if (!isClaudeCodeHookEvent(pending.adapter, observationMetadata)) {
+        db.run(
+          `INSERT INTO ingest_queue (observe_id, source_kind, priority)
+           SELECT ?, ?, ?
+           WHERE NOT EXISTS (
+             SELECT 1 FROM ingest_queue
+             WHERE observe_id = ? AND completed_at IS NULL
+           )`,
+          [canonicalId, pending.source_kind, 1, canonicalId]
+        );
+      }
 
       // STEP 7: Mark outbox row drained
       db.run(
@@ -341,6 +344,19 @@ function normalizeContextIds(value: unknown): string[] {
         .filter(Boolean)
     ),
   ];
+}
+
+// Both Claude Code hook paths (the hook shim and `compost hook`) tag their
+// rows with metadata.hook_event. One row per tool call is action data:
+// extracting facts and embeddings from every tool call would flood
+// retrieval with tool output and starve the ingest queue. Manual
+// observations under these adapters carry no hook_event and are still
+// extracted.
+const CLAUDE_CODE_HOOK_ADAPTERS = new Set(["compost-adapter-claude-code", "claude-code"]);
+
+function isClaudeCodeHookEvent(adapter: string, metadata: unknown): boolean {
+  if (!CLAUDE_CODE_HOOK_ADAPTERS.has(adapter)) return false;
+  return isRecord(metadata) && typeof metadata["hook_event"] === "string";
 }
 
 function metadataWithContexts(

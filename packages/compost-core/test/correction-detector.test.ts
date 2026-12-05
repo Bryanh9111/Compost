@@ -302,6 +302,48 @@ describe("correction-detector (P0-5, Phase 4 Batch D)", () => {
     expect(scanObservationForCorrection(db, "obs-clean").eventId).toBeNull();
   });
 
+  describe("flat Claude Code hook input (the shape Claude Code sends)", () => {
+    function seedFlat(id: string, envelope: Record<string, unknown>): void {
+      db.run(
+        "INSERT OR IGNORE INTO source VALUES ('claude-code:sess-f:/x','claude-code://sess-f','claude-code',NULL,0.0,'first_party',datetime('now'),NULL)"
+      );
+      db.run(
+        `INSERT INTO observations VALUES ('${id}','claude-code:sess-f:/x','claude-code://sess-f',datetime('now'),datetime('now'),'h','r',?,NULL,'application/json','compost-adapter-claude-code',1,'first_party','idem-${id}','tp-2026-04',NULL,NULL,NULL)`,
+        [Buffer.from(JSON.stringify({ session_id: "sess-f", cwd: "/x", ...envelope }))]
+      );
+    }
+
+    test("tool output that happens to match a pattern is not a correction", () => {
+      seedFlat("obs-tool", {
+        hook_event_name: "PostToolUse",
+        tool_name: "Read",
+        tool_input: { file_path: "/x/notes.md" },
+        tool_response: { file: { content: "Actually, it turned out the cache was cold." } },
+      });
+
+      expect(scanObservationForCorrection(db, "obs-tool").eventId).toBeNull();
+    });
+
+    test("a session event carries no conversational text", () => {
+      seedFlat("obs-start", { hook_event_name: "SessionStart", source: "startup" });
+
+      expect(scanObservationForCorrection(db, "obs-start").eventId).toBeNull();
+    });
+
+    test("a user prompt is scanned and stored as the retracted text", () => {
+      const prompt = "Actually, I meant the staging bucket, not production.";
+      seedFlat("obs-prompt", { hook_event_name: "UserPromptSubmit", prompt });
+
+      const { eventId } = scanObservationForCorrection(db, "obs-prompt");
+
+      expect(eventId).not.toBeNull();
+      const row = db
+        .query("SELECT retracted_text FROM correction_events WHERE id = ?")
+        .get(eventId) as { retracted_text: string };
+      expect(row.retracted_text).toBe(prompt);
+    });
+  });
+
   test("scanObservationForCorrection returns null for missing observe_id", () => {
     expect(scanObservationForCorrection(db, "does-not-exist").eventId).toBeNull();
   });

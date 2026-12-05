@@ -255,6 +255,26 @@ export function findRelatedFacts(
  * the first live implementation's schema migration (not yet required --
  * today the only source of re-scanning would be manual operator action).
  */
+/**
+ * The text of an observation that a person or agent actually said.
+ *
+ * - Nested envelopes (`payload: {...}`): the payload, so hook metadata keys
+ *   such as "hook_event_name" never match.
+ * - Flat Claude Code hook input (what Claude Code sends): only a
+ *   UserPromptSubmit `prompt`. Tool input/output and session events are
+ *   not turns; tool output quoting "actually, it ..." is not a correction.
+ * - Anything else (e.g. Codex turn summaries): the whole record.
+ */
+function conversationalText(envelope: unknown): string | null {
+  if (envelope === null || typeof envelope !== "object") {
+    return JSON.stringify(envelope ?? "");
+  }
+  const record = envelope as Record<string, unknown>;
+  if ("payload" in record) return JSON.stringify(record["payload"] ?? "");
+  if (typeof record["hook_event_name"] !== "string") return JSON.stringify(record);
+  return typeof record["prompt"] === "string" ? record["prompt"] : null;
+}
+
 export function scanObservationForCorrection(
   db: Database,
   observeId: string
@@ -291,16 +311,10 @@ export function scanObservationForCorrection(
   } catch {
     return { eventId: null };
   }
-  // Extract just the payload field -- avoid matching on hook metadata keys
-  // like "hook_event_name": "UserPromptSubmit" which would never be a user
-  // correction.
-  const payload =
-    envelope && typeof envelope === "object" && "payload" in envelope
-      ? (envelope as { payload: unknown }).payload
-      : envelope;
-  const payloadText = JSON.stringify(payload ?? "");
+  const turnText = conversationalText(envelope);
+  if (turnText === null) return { eventId: null };
 
-  const hit = detectCorrection(payloadText);
+  const hit = detectCorrection(turnText);
   if (!hit) return { eventId: null };
 
   const { id } = recordCorrection(db, {
