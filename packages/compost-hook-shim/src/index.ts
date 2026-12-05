@@ -81,13 +81,14 @@ async function main(): Promise<void> {
 
   const sourceId = `claude-code:${envelope.session_id}:${envelope.cwd}`;
   const sourceUri = `claude-code://${envelope.cwd}`;
-  // Idempotency key computed over SCRUBBED payload — ensures a secret and
-  // its redacted form do not produce two separate outbox rows for the same
-  // user event. Replay idempotency relies on envelope content equivalence.
+  // Idempotency key computed over the whole SCRUBBED envelope — ensures a
+  // secret and its redacted form do not produce two separate outbox rows for
+  // the same user event. Claude Code sends a flat object with no `payload`
+  // key, so hashing `payload` alone gave every event in a session one key.
   const idempotencyKey = computeIdempotencyKey(
     ADAPTER_NAME,
     sourceId,
-    JSON.stringify(envelope.payload)
+    JSON.stringify(envelope)
   );
 
   // Get active policy from policies table, fallback to tp-2026-04

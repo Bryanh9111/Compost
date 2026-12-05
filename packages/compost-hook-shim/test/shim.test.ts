@@ -85,6 +85,51 @@ describe("compost-hook-shim", () => {
     expect(count.cnt).toBe(1);
   });
 
+  // Claude Code sends a flat object with no `payload` key. Hashing only
+  // `payload` collapsed every event of a session onto one key, so only the
+  // first event per session ever reached the outbox.
+  function claudeCodeToolEvent(toolUseId: string): string {
+    return JSON.stringify({
+      session_id: "flat-session",
+      transcript_path: "/tmp/transcript.jsonl",
+      cwd: "/tmp/test-project",
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_input: { command: `echo ${toolUseId}` },
+      tool_response: { stdout: toolUseId, stderr: "", interrupted: false },
+      tool_use_id: toolUseId,
+    });
+  }
+
+  async function runShim(event: string, stdin: string): Promise<void> {
+    const proc = Bun.spawn(["bun", SHIM_PATH, event], {
+      stdin: new Blob([stdin]),
+      env: { ...process.env, COMPOST_DATA_DIR: dataDir },
+    });
+    expect(await proc.exited).toBe(0);
+  }
+
+  function outboxCount(): number {
+    const db = new Database(join(dataDir, "ledger.db"));
+    const row = db.query("SELECT count(*) AS cnt FROM observe_outbox").get() as { cnt: number };
+    db.close();
+    return row.cnt;
+  }
+
+  test("distinct Claude Code tool events in one session each reach the outbox", async () => {
+    await runShim("post-tool-use", claudeCodeToolEvent("toolu_01"));
+    await runShim("post-tool-use", claudeCodeToolEvent("toolu_02"));
+
+    expect(outboxCount()).toBe(2);
+  });
+
+  test("a replayed Claude Code tool event is stored once", async () => {
+    await runShim("post-tool-use", claudeCodeToolEvent("toolu_03"));
+    await runShim("post-tool-use", claudeCodeToolEvent("toolu_03"));
+
+    expect(outboxCount()).toBe(1);
+  });
+
   test("shim exits 2 on missing event name", async () => {
     const proc = Bun.spawn(["bun", SHIM_PATH], {
       stdin: new Blob([makeEnvelope()]),
